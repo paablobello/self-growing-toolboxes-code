@@ -1,0 +1,33 @@
+# secrets: the OpenRouter key lives in code/.env and is never committed
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# AppWorld: downloaded data (protected, must not be redistributed in plain text) and its run outputs
+code/data/
+code/experiments/
+code/~/
+code/.tmp/
+
+# LaTeX build files (code/logs/*.log are experiment logs and ARE tracked)
+report/*.aux
+report/*.log
+report/*.out
+report/*.bbl
+report/*.blg
+report/main.pdf
+poster/*.aux
+poster/*.log
+poster/poster_print.pdf
+midway/*.aux
+midway/*.log
+midway/*.out
+midway/*.bbl
+midway/*.blg
+
+.DS_Store

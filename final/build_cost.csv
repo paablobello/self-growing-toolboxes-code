@@ -1,0 +1,13 @@
+condition,order,train_tasks,maker_and_verification_usd,stream_worker_usd,total_build_usd
+Self-maker (90),0,90,0.098,0.3761,0.4741
+Self-maker (90),1,90,0.0954,0.3896,0.485
+Self-maker (90),2,90,0.0954,0.4942,0.5897
+Frontier-maker (90),0,90,3.6165,0.3619,3.9784
+Frontier-maker (90),1,90,3.6706,0.2569,3.9275
+Frontier-maker (90),2,90,3.9257,0.2718,4.1976
+Frontier-maker + outcome verif. (90),0,90,4.5547,0.4266,4.9813
+Frontier-maker + outcome verif. (90),1,90,4.0076,0.3221,4.3297
+Frontier-maker + outcome verif. (90),2,90,4.6883,0.3934,5.0817
+"Self-maker (40, midway)",0,40,0.034,0.1729,0.2069
+"Frontier-maker (40, midway)",0,40,1.7354,0.2296,1.965
+"Unverified (40, midway)",0,40,0.01,0.1679,0.1779

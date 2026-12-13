@@ -1,0 +1,335 @@
+\documentclass[11pt]{article}
+\usepackage[final]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{url}
+\newcommand{\tool}[1]{{\small\path{#1}}}
+
+\definecolor{cFM}{HTML}{2B6CB0}
+\definecolor{cSM}{HTML}{E07A2E}
+\definecolor{cDO}{HTML}{2A9D8F}
+\definecolor{cUV}{HTML}{D64545}
+\definecolor{navy}{HTML}{1D3557}
+\newcommand{\ci}[2]{{\scriptsize[#1,\,#2]}}
+\newcommand{\pos}{\phantom{$-$}}
+
+\title{Who Should Build the Tools?\\Self-Growing Toolboxes for Small Language Model Agents}
+
+\author{Pablo Bello \and Jaime Bernal \and Alejo Paullier \\
+  Boston University, CS599 B1 Advanced NLP, Fall 2026 \\
+  Code: \url{https://github.com/paablobello/self-growing-toolboxes-code}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Small open-weight models are cheap to run as agents but fail often in harnesses built for frontier models. We study a harness whose toolbox grows by itself: after each training task, a tool maker turns the agent's code into a reusable, tested Python function. We ask who should write these tools, the small model itself or a frontier model, and whether the tools generalize. On AppWorld, with Qwen3-32B as the worker, a 27-tool toolbox written by Claude Sonnet~5.5 raised task success on the 57 dev tasks from 11.7\% to 21.1\%, but the gain was within noise and came almost entirely from tasks where the agent never called a tool: a control that shows the same docstrings without making the tools callable did as well (25.1\%). On the 168 test-normal tasks the picture reverses. Callable tools lower success (7.1\%), and a larger toolbox built from all 90 training tasks lowers it further (3.2\%), because keyword retrieval surfaces tools that almost match the task and the small worker calls them anyway. Checking that a tool actually completes its source task avoids most of this harm, and tools the small model writes for itself hurt in every setting. For a small worker, tools derived from single trajectories did not generalize to new scenarios.
+\end{abstract}
+
+\section{Introduction}
+
+An LLM agent is a model plus tools plus a \emph{harness}: the code around the model that runs the loop, executes actions, and decides what goes into the context. Tools are usually written by hand. Small open-weight models are cheap to run, but in a harness designed for a frontier model they solve far fewer tasks \citep{yang2026harness}. In our AppWorld harness, Claude Sonnet~5.5 solves 91.2\% of dev tasks and Qwen3-32B solves 11.7\%, at about 1/30 of the cost per task. The small model rarely crashes. It submits wrong or partial answers: it guesses parameter names, gives up early, or reads only one of several sources (liked songs but not liked albums). Each of these is a multi-step procedure that a tested helper function could perform in one call.
+
+This suggests a harness in which the toolbox grows by itself. The agent solves tasks one after another. After each task, a \emph{tool maker} reads what the agent did and writes a reusable function (for example \texttt{pay\_contacts(names, amount)} after the agent paid a group of contacts), the function is tested, and it is added to the toolbox for later tasks (Figure~\ref{fig:method}). We ask:
+
+\textbf{RQ1.} Does a self-grown toolbox help a small worker, and who should write the tools, the small model itself or a frontier model?
+
+\textbf{RQ2.} Do the tools capture general procedures that transfer to new scenarios, or only the tasks they were made from?
+
+A pilot run with greedy decoding suggested that a Frontier-made toolbox doubles dev success. We test this carefully, with sampled decoding and three runs, scenario-level confidence intervals, a docs-only control, toolboxes built from all 90 training tasks in three orders, a stricter outcome check, and evaluation on the 168 test-normal tasks. Our findings are:
+(1) On dev, the gain from a small Frontier-made toolbox comes from its docstrings, not from calling the tools.
+(2) On test-normal, callable tools hurt, and a toolbox twice as large hurts more, mainly because the worker calls tools that only resemble the task.
+(3) Checking that a tool completes its source task avoids most of this harm but never beats the baseline.
+(4) Tools the small model writes for itself hurt in every setting.
+
+\section{Related Work}
+
+\textbf{Harness optimization.} Meta-Harness \citep{lee2026metaharness} searches over whole harness programs offline with a coding agent, and \citet{yang2026harness} adapt harnesses to small models offline with a meta-agent. We change one part of the harness, the toolbox, and grow it online from the agent's own experience.
+
+\textbf{Tool making.} Toolformer \citep{schick2023toolformer} teaches a model to call fixed tools; later work lets models create them. LATM \citep{cai2023latm} has a strong model write tools for a weaker one, and found this effective on single-step reasoning puzzles. CREATOR \citep{qian2023creator} creates a tool per problem, CRAFT \citep{yuan2024craft} retrieves from a created toolset, and TroVE \citep{wang2024trove} builds and prunes a verified toolbox for programmatic tasks. These works mostly evaluate one large model, on short problems. We test LATM's division of labor in long multi-step tasks with a small worker, and find that it breaks down when the test scenarios are new.
+
+\textbf{Skill libraries for agents.} Voyager \citep{wang2023voyager} grows a library of code skills in Minecraft, ASI \citep{wang2025asi} induces and verifies programmatic skills for web agents, Agent Workflow Memory \citep{wang2025awm} stores reusable workflows in text, and Live-SWE-agent \citep{xia2025liveswe} writes its own tools while fixing code. On AppWorld, ACE \citep{zhang2026ace} keeps lessons as an evolving text playbook and SAGE \citep{wang2025sage} trains skill use with reinforcement learning. Our docs-only control connects these lines: Frontier-written docstrings shown as text helped the small worker as much as the callable tools did. PolySkill \citep{yu2026polyskill} reports that learned skills overspecialize to the websites they come from. Our test-normal results show the same problem at the level of AppWorld scenarios.
+
+\textbf{Distraction by near matches.} \citet{shi2023distracted} show that irrelevant context lowers LLM accuracy. Our toolbox is retrieved context of this kind: BM25 \citep{robertson2009bm25} ranks tools by word overlap, so a larger toolbox offers more tools that share words with the task but do something else, and the small worker calls them.
+
+\section{Method}
+\label{sec:method}
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw=#1, line width=0.7pt, fill=#1!7, rounded corners=3pt, align=center, minimum height=1.15cm, text width=2.1cm, inner sep=2pt},
+  box/.default=navy,
+  arr/.style={-{Latex[length=2mm]}, line width=0.7pt, color=navy!80},
+  lab/.style={font=\scriptsize\itshape, color=black!60, align=center},
+  lane/.style={font=\footnotesize\bfseries, color=navy, anchor=west}]
+\def\gap{0.5cm}
+\node[lane] at (-1.2,1.05) {BUILD {\normalfont\color{black!60}(after every training task $t$, $\kappa\equiv1$)}};
+\node[box] (task) at (0,0) {\textbf{Task} $\tau_t$\\{\scriptsize ``pay my roommates their share''}};
+\node[box, right=\gap of task] (worker) {\textbf{Worker} $M$\\Qwen3-32B\\{\scriptsize ReAct, writes Python}};
+\node[box, right=\gap of worker] (traj) {\textbf{Trajectory} $y_t$\\+ success $s_t$\\{\scriptsize code that ran}};
+\node[box=cFM, right=\gap of traj, text width=2.6cm] (maker) {\textbf{Tool maker} $G$\\{\color{cSM}Self: Qwen3-32B}\\{\color{cFM}Frontier: Sonnet~5.5}};
+\node[box=cDO, right=\gap of maker, text width=2.4cm] (test) {\textbf{Check} (fresh env)\\{\scriptsize execution: it runs\\outcome: task passes}};
+\node[box, right=\gap of test, fill=navy, text=white] (tb) {\textbf{Toolbox} $L_{t+1}$\\{\scriptsize functions + docstrings}};
+\draw[arr] (task) -- (worker); \draw[arr] (worker) -- (traj); \draw[arr] (traj) -- (maker); \draw[arr] (maker) -- (test);
+\draw[arr] (test) -- node[below, lab]{pass} (tb);
+\draw[arr, color=cUV] (test.north) to[out=150, in=30] node[above, lab, color=cUV]{error fed back ($\le$3 tries)} (maker.north);
+\draw[arr, dashed] (tb.south) -- ++(0,-0.25) -| node[pos=0.25, below, lab]{task $t{+}1$ starts with $L_{t+1}$ (BM25 top-3)} (worker.south);
+\node[lane] at (-1.2,-1.75) {EVALUATE {\normalfont\color{black!60}(toolbox frozen after 40 or 90 tasks)}};
+\node[box] (h) at (0,-2.75) {\textbf{Held-out task}\\{\scriptsize unseen scenario}};
+\node[box, right=\gap of h, text width=2.8cm] (bm) {\textbf{BM25}\\{\scriptsize query: instruction\\docs: name + docstring}};
+\node[box, right=\gap of bm, text width=4.3cm] (ew) {\textbf{Worker} Qwen3-32B\\{\scriptsize top-3 tools defined in its shell, signatures + docstrings in the prompt}};
+\node[box, right=\gap of ew, text width=2.4cm] (sc) {\textbf{Unit tests}\\{\scriptsize final app state\\$\Rightarrow$ TGC, SGC}};
+\draw[arr] (h) -- (bm); \draw[arr] (bm) -- (ew); \draw[arr] (ew) -- (sc);
+\node[lab, anchor=west, text width=2.6cm, align=left] at ($(sc.east)+(0.12,0)$) {\textbf{\color{cDO}Docs-only}: same docstrings in the prompt, tools \emph{not} defined};
+\end{tikzpicture}}
+\caption{The self-growing toolbox. \textbf{Build:} after each training task, the tool maker turns the agent's working code into one function, which is kept only if it passes a check. \textbf{Evaluate:} the frozen toolbox is used on tasks from scenarios not seen in training. The Unverified ablation skips the check; the docs-only control shows the tools as text only.}
+\label{fig:method}
+\end{figure*}
+
+\paragraph{Problem.} Let $M$ be a fixed worker model and $(\tau_1,\dots,\tau_N)$ a stream of training tasks. Before task $t$ the agent has a toolbox $L_t$, with $L_1=\emptyset$. It produces a trajectory $y_t\sim\pi_M(\cdot\mid\tau_t,L_t)$ and the environment returns a success label $s_t\in\{0,1\}$. A tool maker $G$ and a trigger rule $\kappa$ update the toolbox:
+\begin{equation}
+L_{t+1}=\begin{cases}U_G(L_t,y_t,s_t) & \text{if } \kappa(y_t,s_t)=1,\\ L_t & \text{otherwise,}\end{cases}
+\end{equation}
+where $U_G$ asks $G$ to write or replace one function and keeps it only if it passes a check. The trigger takes the trajectory as input because a useful rule must decide \emph{from what happened} whether a tool is worth making: for example only after failures ($s_t=0$), only after long trajectories, or when the agent itself calls a \texttt{make\_tool} action inside $y_t$. In all our experiments $\kappa\equiv1$ (a tool is attempted after every task). The toolbox is then frozen and we measure the share of held-out tasks solved with $L_{N+1}$.
+
+\paragraph{Harness.} The worker runs a ReAct-style loop \citep{yao2023react}. Its system prompt explains how to read API documentation, how to log in, that list APIs are paginated, and that it must call \texttt{complete\_task} at the end. It contains no worked example. At each step the worker writes one Python block, AppWorld runs it in a persistent shell, and the printed output (up to 3{,}000 characters) is returned. The episode ends at \texttt{complete\_task} or after 25 steps.
+
+\paragraph{Toolbox and retrieval.} A tool is a Python function with a docstring. Before each task we retrieve the top $k{=}3$ tools by BM25, using the task instruction as the query and each tool's name and docstring as the document. The retrieved tools are defined in the worker's shell, and their signatures and docstrings are listed in the prompt as ``already defined, call them directly if they fit.''
+
+\paragraph{Tool maker.} After task $t$, $G$ receives the instruction, whether the task was solved, the code blocks that ran without error, and the signatures of existing tools. It must write one function that makes \emph{similar} future tasks easier, which the prompt defines as ``the same kind of request, but with different people, values, or dates'', with all task values as parameters, plus one test call that uses this task's values. It may also answer \texttt{NONE}, or replace an existing tool by reusing its name. The full prompt is in Appendix~\ref{app:prompts}. The maker always decodes at temperature~0.
+
+\paragraph{Checks.} The \emph{execution check} opens a fresh copy of the source task's environment, defines the function, and runs the test call; the tool is kept if neither raises an exception. This checks that a tool runs, not that it is correct, so we also use an \emph{outcome check}, used when the source task was solved: after the test call, the task is closed with \texttt{complete\_task} (passing the tool's return value as the answer when the task asks a question), and the tool is kept only if AppWorld's unit tests pass. If the source task was not solved, there is no correct outcome to check against, and the execution check is used instead. On failure, $G$ sees the error or the failed unit tests and may try again, up to three attempts.
+
+\section{Experimental Setup}
+\label{sec:setup}
+
+\paragraph{Data.} AppWorld \citep{trivedi2024appworld} has 9 simulated apps (e.g., email, payments, music) with 457 APIs. Tasks come in \emph{scenarios} of three variants: the same request with different people and values. Success is checked by unit tests on the final state of the app databases. We build toolboxes on the 90 public training tasks (30 scenarios) and evaluate on dev (57 tasks, 19 scenarios) and test-normal (168 tasks, 56 scenarios). The three splits share no scenarios, so both evaluations measure transfer to new requests, not to new variants of a training request.
+
+\paragraph{Models and decoding.} The worker is Qwen3-32B \citep{qwen3} in non-thinking mode, served through OpenRouter. It uses nucleus sampling \citep{holtzman2020curious} with the settings recommended for this mode ($T{=}0.7$, top-$p$ 0.8, top-$k$ 20), and every condition is run three times. The frontier tool maker is Claude Sonnet~5.5 \citep{anthropic2026sonnet}, which is called only between tasks, never during one. As a reference, Sonnet~5.5 was also run once as the worker on dev.
+
+\paragraph{Conditions.} \textbf{Base}: no toolbox. \textbf{Self-maker}: $G=M$. \textbf{Frontier-maker}: $G=$ Sonnet~5.5. \textbf{Unverified}: $G=M$ with no check. \textbf{Outcome check}: Frontier-maker with the outcome check. \textbf{Docs-only}: the Frontier-maker toolbox is retrieved in the same way, but its signatures and docstrings appear in the prompt as ``notes about procedures that worked on past tasks,'' and the functions are not defined, so they cannot be called. We use two toolbox sizes. The \emph{40} toolboxes were built at temperature~0 on 40 training tasks drawn at random, in one order; they hold 14--32 tools. The \emph{90} toolboxes are built on all 90 training tasks, in three random orders, and hold 28--55 tools on average. ``40'' and ``90'' count training tasks, not tools (Table~\ref{tab:toolbox}).
+
+\paragraph{Metrics.} Task Goal Completion (TGC: share of tasks whose unit tests all pass) is our main metric, and Scenario Goal Completion (SGC: share of scenarios whose three tasks all pass) is in Appendix~\ref{app:full}. The \emph{tool-use rate} is the share of task runs whose code calls at least one offered tool. We also report the worker's API cost per task, the toolbox build cost, and, for RQ2, the share of tools with hard-coded values (emails or long numbers in string literals) and the mean number of parameters.
+
+\paragraph{Statistics.} Each task's success is averaged over its three runs (for 90 toolboxes, one run per build order, so the interval also covers order effects). Because the three tasks of a scenario are strongly correlated, we report 95\% percentile bootstrap intervals \citep{efron1993bootstrap} that resample whole scenarios (10{,}000 resamples), and paired intervals for differences, which resample scenarios and compare conditions on the same tasks \citep{dror2018hitchhiker}. We call a difference significant when its paired interval excludes zero. Resampling tasks instead of scenarios gives intervals about 20\% narrower; it would make two more differences significant (the dev gain of the 40-task Frontier-maker toolbox and the test loss of the 40-task Self-maker) and changes no other conclusion.
+
+\section{Results}
+\label{sec:results}
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+& & \multicolumn{3}{c}{\textbf{dev} (57 tasks)} & \multicolumn{3}{c}{\textbf{test-normal} (168 tasks)} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+Condition & Tools & TGC & $\Delta$ vs.\ Base & Tool use & TGC & $\Delta$ vs.\ Base & Tool use \\
+\midrule
+Base (no toolbox) & -- & 11.7 \ci{4.1}{20.5} & -- & -- & 11.9 \ci{6.9}{17.5} & -- & -- \\
+\midrule
+\multicolumn{8}{l}{\emph{Toolboxes built on 40 training tasks (one order)}} \\
+Unverified & 32 & \pos7.0 \ci{1.2}{14.6} & $-$4.7 \ci{$-$11.1}{1.2} & 18.1 & \multicolumn{3}{c}{\emph{not run}} \\
+Self-maker & 14 & \pos5.3 \ci{1.2}{9.9} & \textbf{$-$6.4} \ci{$-$12.9}{$-$1.2} & 19.3 & \pos7.1 \ci{2.4}{13.7}$^\dagger$ & $-$4.8 \ci{$-$9.7}{0.2} & 11.3 \\
+Frontier-maker & 27 & 21.1 \ci{11.1}{32.2} & +9.4 \ci{$-$0.6}{20.5} & 25.1 & \pos7.1 \ci{3.8}{11.3} & \textbf{$-$4.8} \ci{$-$9.3}{$-$0.4} & 15.1 \\
+Frontier-maker, docs-only & 27 & 25.1 \ci{12.3}{39.2} & \textbf{+13.5} \ci{1.2}{26.3} & 0.0 & 12.1 \ci{7.3}{17.5} & +0.2 \ci{$-$3.6}{4.0} & 0.0 \\
+\midrule
+\multicolumn{8}{l}{\emph{Toolboxes built on all 90 training tasks (three orders)}} \\
+Self-maker & 28 & \pos4.1 \ci{1.2}{7.6} & \textbf{$-$7.6} \ci{$-$14.0}{$-$2.3} & 22.8 & \pos5.4 \ci{3.0}{8.3} & \textbf{$-$6.5} \ci{$-$10.7}{$-$2.6} & 18.5 \\
+Frontier-maker & 55 & \pos7.6 \ci{1.8}{15.2} & $-$4.1 \ci{$-$14.0}{5.8} & 42.7 & \pos3.2 \ci{1.6}{5.2} & \textbf{$-$8.7} \ci{$-$14.3}{$-$4.2} & 42.1 \\
+\quad + outcome check & 50 & 14.0 \ci{6.4}{22.2} & +2.3 \ci{$-$6.4}{11.7} & 32.2 & \pos9.7 \ci{5.8}{14.5} & $-$2.2 \ci{$-$7.3}{2.4} & 23.2 \\
+Frontier-maker, docs-only & 55 & \multicolumn{3}{c}{\emph{not run}} & \pos9.5 \ci{5.8}{13.7} & $-$2.4 \ci{$-$6.5}{1.6} & \pos3.2$^\ddagger$ \\
+\midrule
+Sonnet 5.5 as worker (ref.) & -- & 91.2 \ci{78.9}{100} & -- & -- & \multicolumn{3}{c}{\emph{not run}} \\
+\bottomrule
+\end{tabular}
+\caption{Task Goal Completion (\%) of the Qwen3-32B worker, three runs pooled, with 95\% scenario-cluster bootstrap intervals. $\Delta$: paired difference to Base in percentage points; \textbf{bold}: interval excludes 0. Tools: toolbox size (mean over build orders). Tool use: \% of task runs whose code calls an offered tool. $^\dagger$One run. $^\ddagger$Failed attempts to call an undefined note. The reference row is one run at temperature 0.}
+\label{tab:main}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.93\textwidth]{fig_tgc.pdf}
+\caption{TGC with 95\% scenario-cluster bootstrap intervals (same data as Table~\ref{tab:main}). Grey band and dashed line: Base. The best dev condition (docs-only) does not beat Base on test-normal, and every callable toolbox is below Base there.}
+\label{fig:tgc}
+\end{figure*}
+
+Table~\ref{tab:main} and Figure~\ref{fig:tgc} give all results.
+
+\paragraph{On dev, Frontier-made docstrings help.} The pilot result replicates under sampling: the 40-task Frontier-maker toolbox raises dev TGC from 11.7\% to 21.1\%, although the paired interval now includes zero. The gain does not come from calling tools. The worker calls a tool in 25.1\% of runs, and those runs succeed only 9.3\% of the time, against 25.0\% for the runs without a call; 32 of its 36 successes made no tool call. The docs-only control, which removes the ability to call, is the best dev condition (25.1\%, $+13.5$, significant). Here the Frontier model acts as a writer of hints about which APIs exist and which cases to cover, similar to a playbook \citep{zhang2026ace}, rather than as a writer of code.
+
+\paragraph{On test-normal, the dev gain disappears.} The same 27-tool toolbox scores 7.1\% on test-normal ($-4.8$, significant), and its docs-only version is equal to Base ($+0.2$). Making the tools callable is worse than showing them as text by 5.0 points \ci{2.0}{8.1}. The dev and test scenarios are both new, so the difference is not ``familiar vs.\ unfamiliar.'' A plausible explanation is that the 19 dev scenarios happen to resemble the training tasks more than the 56 test scenarios do. The evidence is suggestive only: by TF-IDF cosine, each dev instruction's closest match among the 40 training instructions has a mean similarity of 0.30, against 0.25 for test (difference 0.05, scenario bootstrap interval [0.005, 0.10]). With only 19 scenarios, a few lucky matches can move dev TGC by several points. Even the Base worker scored 17.5\%, 12.3\%, and 5.3\% on dev in its three runs. 57 dev tasks are too few to judge a toolbox; only the larger test set reveals this.
+
+\paragraph{More tools, more harm.} The 90-task Frontier-maker toolboxes hold about twice as many tools (55) and are the worst condition on test-normal (3.2\%, $-8.7$); they are significantly worse than the 40-task toolbox (paired difference 4.0 \ci{0.8}{7.7}). The result is consistent across build orders ($-8.3$, $-9.5$, $-8.3$). With more tools, BM25 more often returns one that shares words with the task, and the worker calls it: the tool-use rate rises from 15.1\% to 42.1\%. Table~\ref{tab:where} shows that the runs with a tool call fail almost always (1.9\% success) on tasks where Base succeeds 10.7\% of the time. The runs without a call are also worse than Base (4.1\% vs.\ 12.8\% on the same tasks), so offering near-matching tools distracts the worker \citep{shi2023distracted} even when it does not call them. The docs-only version of the 90-task toolbox also falls below Base (9.5\%).
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{2}{c}{Tool called} & \multicolumn{2}{c}{No tool called} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Toolbox (split) & runs & TGC / Base & runs & TGC / Base \\
+\midrule
+Frontier 40 (dev) & 43 & \pos9.3 / \pos5.4 & 128 & 25.0 / 13.8 \\
+\midrule
+Frontier 40 (test) & 76 & \pos2.6 / 12.3 & 428 & \pos7.9 / 11.8 \\
+Frontier 90 (test) & 212 & \pos1.9 / 10.7 & 292 & \pos4.1 / 12.8 \\
+\quad + outcome check & 117 & \pos7.7 / 15.4 & 387 & 10.3 / 10.9 \\
+Self 90 (test) & 93 & \pos3.2 / \pos9.7 & 411 & \pos5.8 / 12.4 \\
+\bottomrule
+\end{tabular}
+\caption{Where gains and losses come from. Task runs are split by whether the worker called an offered tool. TGC: success of those runs. Base: mean Base success on the same tasks.}
+\label{tab:where}
+\end{table}
+
+\paragraph{Outcome checks avoid most of the harm.} With the outcome check, the 90-task toolbox loses only 2.2 points to Base on test-normal (not significant), and it is 6.5 points \ci{3.4}{10.1} better than the same maker with only the execution check. The outcome check applied after the 84 of 270 training tasks (three builds) that the worker solved, and it accepted a tool after 42 of them; so 42 of the 180 accepted tools (23\%) were verified by outcome, and the rest by execution. The checked toolboxes are only slightly smaller (50 vs.\ 55 tools), but they are called less often (23.2\% vs.\ 42.1\%), and the calls succeed more often (7.7\% vs.\ 1.9\%). We think the check removes tools that fit the source task only by accident or that hard-wire its policy (see below). Still, no outcome-checked toolbox beat Base on test, and the order effects are large (from $-4.8$ to $+0.6$ across the three builds).
+
+\paragraph{Self-made tools always hurt.} Every Self-maker toolbox is below Base, on both splits and at both sizes ($-4.8$ to $-7.6$; significant in three of the four cases). Qwen3-32B solved only 2--8 of the 90 training tasks while building, so it mostly had failed trajectories to learn from, and it added a tool after only about a third of the training tasks, because most of its tools failed the execution check even after three attempts (Table~\ref{tab:toolbox}, growth curves in Appendix~\ref{app:full}). Tools kept without any check (Unverified) are no better: none of the runs that called one succeeded.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lcccccc}
+\toprule
+Toolbox & Kept & Size & Hard & Par. & Stream & Cost \\
+\midrule
+Unverified 40 & 40/40 & 32 & 3.1 & 2.5 & 10.0 & 0.18 \\
+Self 40 & 14/40 & 14 & 7.1 & 3.9 & \pos7.5 & 0.21 \\
+Frontier 40 & 29/40 & 27 & 0.0 & 6.5 & 17.5 & 1.97 \\
+\midrule
+Self 90 & 30/90 & 28 & 2.2 & 3.7 & \pos5.2 & 0.52 \\
+Frontier 90 & 68/90 & 55 & 0.6 & 6.4 & 33.7 & 4.03 \\
+\quad + outcome & 60/90 & 50 & 3.3 & 6.2 & 31.1 & 4.80 \\
+\bottomrule
+\end{tabular}
+\caption{Toolbox builds (90: mean of three orders). Kept: training tasks after which a tool was added. Size: final tools (a tool can replace an older one). Hard: \% of tools with hard-coded values. Par.: mean parameters per tool. Stream: TGC of the worker on the training stream. Cost: build cost in US\$ (maker, checks, and worker).}
+\label{tab:toolbox}
+\end{table}
+
+\paragraph{RQ2: general in form, not in use.} By the usual static measure, the Frontier tools look general: almost none hard-code an email or ID, and they take about six parameters (Table~\ref{tab:toolbox}). For example, \tool{spotify_rank_songs_across_libraries(email, sort_by, mode, top_n, ...)} merges the song, album, and playlist libraries. But hard-coding values is not the problem. To understand the failures, we read every dev run with the 40-task toolboxes in which a tool ran without error and the task still failed (59 runs, grouped by tool and scenario). In 41 runs the worker chose the wrong tool, in 10 the tool's logic was wrong for the new task, and in 8 it misused the tool's output. Wrong tools were the main problem for the Self-made and Unverified toolboxes (31 of 32 runs); the Frontier toolbox showed all three types (10, 10, and 7). Three examples:
+\emph{Wrong tool.} Asked to \emph{count} songs released before this year, the agent called \tool{remove_old_songs_from_spotify(dry_run=True)}, a deletion helper that BM25 retrieved, and counted only one library.
+\emph{Tool logic.} \tool{refund_last_approved_venmo_request} hard-wires its source task's policy (``pay back the most recent approved request''), so it paid the wrong request when the amount had to be read from a text thread.
+\emph{Output misused.} The ranking tool above has no genre field; the agent filtered its output for ``R\&B'', got an empty list, and answered that there were no R\&B songs.
+Tools are written from one trajectory and encode that task's procedure, sometimes including its policy, and a lexical retriever cannot tell a tool that does the job from one that only sounds like it. A strong worker could reject such tools; Qwen3-32B usually does not.
+
+\paragraph{Cost.} Building a toolbox costs \$0.21 (40 tasks) or \$0.52 (90 tasks) with the small maker, \$1.97 or \$4.03 with Sonnet~5.5, and \$4.80 with Sonnet~5.5 and the outcome check. On dev, the 40-task Frontier toolbox lowers the worker's cost per task (0.39\textcent\ vs.\ 0.43\textcent) and raises TGC, so its cost per solved task would fall below Base's after about 520 evaluation tasks. On test-normal, no toolbox ever breaks even, because none improves TGC. For scale, Sonnet~5.5 as the worker costs 12.1\textcent\ per task and solves 91.2\% of dev; its cost per solved task (13.3\textcent) is about 3.6 times Base's.
+
+\section{Discussion}
+
+\paragraph{Why the tools do not transfer.} LATM \citep{cai2023latm} and TroVE \citep{wang2024trove} found that model-made tools help on problems that are short and repeat in structure. AppWorld tasks are long, and a new scenario usually asks for a different combination of the same APIs. A tool made from one trajectory freezes one combination. On a new scenario it is at best a near match, and the small worker does not judge fit well: it calls a deletion helper to count, or an unfollow helper to follow. This matches PolySkill's finding that learned skills overspecialize \citep{yu2026polyskill}, and it is worse with more tools, because a larger toolbox offers more near matches. In our setting, more experience made the agent worse.
+
+\paragraph{What helped, and what this suggests.} Two things helped. First, text instead of code: on dev, the docstrings alone were the best condition, and on test they did no harm with the small toolbox. Second, verification of outcomes rather than execution, which halved the tool-use rate and removed most of the harm. Both point to the same lesson: for a small worker, a frontier model is more useful as a source of checked advice than as the author of callable code that the worker must choose among. Natural next steps are a retriever that can abstain (offer no tool when the best match is weak), tools that are checked on held-out variants of their source scenario before being kept, and the trigger rules of Section~\ref{sec:method}.
+
+\paragraph{Lessons on evaluation.} Our pilot conclusion was based on 57 tasks, temperature-0 decoding, and min--max ranges over two runs. With sampling, three runs, scenario-level intervals, and a 3$\times$ larger test split, the main claim reversed. Dev intervals in Table~\ref{tab:main} are up to 27 points wide. Small agent benchmarks need scenario-level uncertainty and a held-out split that is not used for any decision.
+
+\section{Limitations}
+
+We use one worker (Qwen3-32B), one frontier maker, one benchmark, and one retriever (BM25, top 3); a stronger worker or a semantic retriever could change the results. The 40-task toolboxes were built in a single order, and the 40-task Self-maker was run only once on test-normal. We did not test near transfer (new variants of training scenarios), far transfer (an app left out of training), or other trigger rules, because the medium-transfer results already showed no benefit and the budget went to more runs and the larger test split. The outcome check covers only tools whose source task was solved (42 of 180 accepted tools). The failure types come from one reader classifying one representative trajectory per tool--scenario group. All experiments cost about \$73 in API calls.
+
+\section{Conclusion}
+
+We asked who should build the tools for a small agent. On a small dev split, a Frontier-made toolbox seemed to help, but the help came from its docstrings, and on the larger test-normal split callable tools hurt, more so as the toolbox grew. Outcome checks limit the damage, and tools the small model makes for itself never help. Tools derived from single trajectories did not generalize to new scenarios for a small worker. The useful part of a frontier model's experience was its advice, not its code.
+
+\section*{Author Contributions}
+\textbf{Pablo Bello} designed the method, implemented the harness (agent loop, toolbox, tool maker, and the execution and outcome checks), ran all experiments, and led the analysis.
+\textbf{Jaime Bernal} contributed to the retrieval setup and to the design of the docs-only control and the outcome check, reviewed the related work, and helped prepare the poster.
+\textbf{Alejo Paullier} contributed to the evaluation design (the test-normal split and the scenario-level bootstrap) and to the failure analysis, and helped edit the report.
+All authors discussed the findings, presented the poster, and approved the final report.
+
+\bibliography{references}
+
+\clearpage
+\appendix
+
+\section{Additional Results}
+\label{app:full}
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Condition & SGC dev & SGC test & Steps & \textcent/task \\
+\midrule
+Base & 3.5 & 1.2 & 12.1 / 14.1 & 0.43 / 0.56 \\
+Unverified 40 & 0.0 & -- & 13.9 / -- & 0.56 / -- \\
+Self 40 & 0.0 & 3.6$^\dagger$ & 12.4 / 14.6 & 0.55 / 0.63 \\
+Frontier 40 & 1.8 & 0.6 & \pos9.4 / 15.5 & 0.39 / 0.70 \\
+Docs-only 40 & 10.5 & 1.8 & 12.2 / 15.4 & 0.54 / 0.74 \\
+Self 90 & 0.0 & 0.0 & 12.2 / 14.8 & 0.55 / 0.70 \\
+Frontier 90 & 1.8 & 0.0 & 10.3 / 13.0 & 0.47 / 0.62 \\
++ outcome & 3.5 & 1.2 & 11.1 / 13.9 & 0.47 / 0.63 \\
+Docs-only 90 & -- & 1.2 & -- / 16.1 & -- / 0.82 \\
+\bottomrule
+\end{tabular}
+\caption{Scenario Goal Completion (\%), mean steps, and worker cost per task (dev / test-normal). $^\dagger$One run.}
+\end{table}
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Dev, $T{=}0$, 2 runs & TGC & $\Delta$ vs.\ Base \\
+\midrule
+Base & 11.4 \ci{4.4}{20.2} & -- \\
+Frontier 40 & 21.1 \ci{7.9}{36.0} & +9.6 \ci{$-$1.8}{23.7} \\
+Frontier 40, docs-only & 30.7 \ci{16.7}{45.6} & +19.3 \ci{6.1}{34.2} \\
+\bottomrule
+\end{tabular}
+\caption{Temperature-0 decoding (the pilot setting), two runs. The ranking matches nucleus sampling.}
+\label{tab:t0}
+\end{table}
+
+\paragraph{Variation across runs and orders.} Dev TGC per run: Base 17.5 / 12.3 / 5.3; Frontier 40 24.6 / 21.1 / 17.5; docs-only 40 24.6 / 21.1 / 29.8. Test TGC per build order (90 toolboxes): Self 3.0 / 5.4 / 7.7; Frontier 3.6 / 2.4 / 3.6; outcome check 7.1 / 12.5 / 9.5. Dev TGC of the outcome-check toolboxes ranges from 7.0 to 26.3 across orders.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\columnwidth]{fig_growth.pdf}
+\caption{Toolbox size over the 90-task training stream, three orders per maker (line styles).}
+\label{fig:growth}
+\end{figure}
+
+\section{Failure Examples}
+\label{app:failures}
+
+From the 59 dev runs (40-task toolboxes) in which an offered tool ran without error and the task failed.
+
+\textbf{Tool logic wrong} (Frontier). \emph{Task:} like all Venmo transactions of this year to and from my roommates. The tool \tool{like_feed_transactions_with_contacts} scans only the social feed, so it misses most of the user's own transactions; rerun by hand with correct arguments, it liked 2 transactions and the check still failed.
+
+\textbf{Tool logic wrong} (Frontier). \emph{Task:} pay Kristin back for groceries as agreed in a text thread, then text ``It is done.'' \tool{refund_last_approved_venmo_request} paid a \$54 ``Computer Software'' request instead and sent no text; 4 requirements failed.
+
+\textbf{Wrong tool} (Frontier). \emph{Task:} count songs in the song and album libraries released before this year. The agent called \tool{remove_old_songs_from_spotify} with \texttt{dry\_run=True} and counted only the song library.
+
+\textbf{Wrong tool} (Unverified). \emph{Task:} follow the artists of all liked songs and albums. The agent called \tool{unfollow_spotify_artists_not_in_liked_songs}, which does the opposite; BM25 matched ``artists'' and ``liked songs''.
+
+\textbf{Output misused} (Frontier). \emph{Task:} list the top 4 most played R\&B songs across libraries. The ranking tool has no genre field; filtering on it gave an empty list, submitted as ``No R\&B songs found''.
+
+\section{Prompts}
+\label{app:prompts}
+
+\textbf{Tool maker} (abridged). ``Below is the agent's code from one task (the task was solved / NOT solved; use only the parts that worked). Write ONE helper function that would make SIMILAR future tasks easier (same kind of request, but with different people, values, or dates). Rules: use the global \texttt{apis} object; log in inside the function if needed; NO hard-coded task values (names, emails, amounts, song titles, dates): make them parameters; handle pagination; write a clear one-paragraph docstring; do not call \texttt{complete\_task}. [Existing helpers: do not duplicate; you may write an improved version with the same name.] Answer with exactly two code blocks: the function definition, and one test call with arguments from this task. If no useful general function exists, answer only: NONE.''
+
+\textbf{Callable toolbox section.} ``Helper functions (already defined in the shell; call them directly if they fit, they were tested before):'' followed by the retrieved signatures and docstrings.
+
+\textbf{Docs-only section.} ``Notes about procedures that worked on past tasks. These functions are NOT defined in the shell and CANNOT be called. Use them only as guidance for which APIs to call and in what order; write your own code that calls \texttt{apis} directly:'' followed by the same listing.
+
+\end{document}

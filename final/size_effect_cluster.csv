@@ -1,0 +1,17 @@
+split,toolbox,mode,maker,n_orders,n_runs,TGC,TGC_lo,TGC_hi,dTGC_vs_base,dTGC_lo,dTGC_hi,tool_use_rate,TGC_tool_used,toolbox_size,complete_runs,n_task_runs
+dev,,base,,,3,11.7,4.1,20.5,,,,,,,3,171
+dev,40,callable,Unverified,1,3,7.0,1.2,14.6,-4.7,-11.1,1.2,18.1,0.0,32.0,3,171
+dev,40,callable,Self-maker,1,3,5.3,1.2,9.9,-6.4,-12.9,-1.2,19.3,3.0,14.0,3,171
+dev,40,callable,Frontier-maker,1,3,21.1,11.1,32.2,9.4,-0.6,20.5,25.1,9.3,27.0,3,171
+dev,40,docs-only,Frontier-maker,1,3,25.1,12.3,39.2,13.5,1.2,26.3,0.0,,27.0,3,171
+dev,90,callable,Self-maker,3,3,4.1,1.2,7.6,-7.6,-14.0,-2.3,22.8,0.0,28.3,3,171
+dev,90,callable,Frontier-maker,3,3,7.6,1.8,15.2,-4.1,-14.0,5.8,42.7,12.3,54.7,3,171
+dev,90,callable,Frontier-maker+outcome,3,3,14.0,6.4,22.2,2.3,-6.4,11.7,32.2,5.5,49.7,3,171
+test,,base,,,3,11.9,6.9,17.5,,,,,,,3,504
+test,40,callable,Self-maker,1,1,7.1,2.4,13.7,-4.8,-9.7,0.2,11.3,0.0,14.0,1,168
+test,40,callable,Frontier-maker,1,3,7.1,3.8,11.3,-4.8,-9.3,-0.4,15.1,2.6,27.0,3,504
+test,40,docs-only,Frontier-maker,1,3,12.1,7.3,17.5,0.2,-3.6,4.0,0.0,,27.0,3,504
+test,90,callable,Self-maker,3,3,5.4,3.0,8.3,-6.5,-10.7,-2.6,18.5,3.2,28.3,3,504
+test,90,callable,Frontier-maker,3,3,3.2,1.6,5.2,-8.7,-14.3,-4.2,42.1,1.9,54.7,3,504
+test,90,callable,Frontier-maker+outcome,3,3,9.7,5.8,14.5,-2.2,-7.3,2.4,23.2,7.7,49.7,3,504
+test,90,docs-only,Frontier-maker,3,3,9.5,5.8,13.7,-2.4,-6.5,1.6,3.2,6.2,54.7,3,504
