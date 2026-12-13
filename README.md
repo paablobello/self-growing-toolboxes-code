@@ -44,6 +44,15 @@ appworld download data                                    # downloads the AppWor
 cp ../.env.example .env                                   # then put your OpenRouter key in code/.env
 ```
 
+Environment variables, read from `code/.env` (see [`.env.example`](.env.example)); no key is included here:
+
+| Variable | Needed | Default | What it does |
+|---|---|---|---|
+| `OPENROUTER_API_KEY` | yes | -- | your OpenRouter key |
+| `WORKER_MODEL` | no | `qwen/qwen3-32b` | the worker model |
+| `MAKER_MODEL` | no | same as the worker | the tool maker; set `anthropic/claude-sonnet-5.5` for Frontier-maker builds |
+| `LLM_CALL_DEADLINE` | no | `300` | seconds before an API call is retried |
+
 `appworld download data` fetches the official AppWorld task data (train: 90 tasks, dev: 57, test-normal: 168). See the
 [AppWorld repository](https://github.com/stonybrooknlp/appworld) if the download fails.
 
@@ -93,7 +102,8 @@ MAKER_MODEL=anthropic/claude-sonnet-5.5 python run.py build --split train --n 40
 The exact commands for every run in the report, with their run names, are in `code/scripts_final/` (`phase1.sh`,
 `builds.sh`, `test40.sh`, `base_test.sh`, ...). They write their output to `code/logs/`, so run `mkdir -p logs` first.
 
-Once all runs exist, `python report_numbers.py` recomputes every number and interval in the report
+Without any runs, `python ../report/scripts/make_figs.py` already redraws Figure 2 from the aggregated numbers in
+`final/size_effect_cluster.csv`. Once all runs exist, `python report_numbers.py` recomputes every number and interval in the report
 (`final/report_numbers.md`), and `python ../report/scripts/make_figs.py` and `python ../report/scripts/make_growth.py`
 redraw the report figures.
 
